@@ -917,6 +917,12 @@ async fn test_snapshot_referenced_size() {
             .await
             .expect("Failed to write data to volume");
 
+        assert_eq!(
+            clone1.usage().allocated_bytes_snapshot_from_clone,
+            Some(0),
+            "A clone with no snapshots must exclude both inherited data and its own writes"
+        );
+
         let clone_1_snapshot1 = "lvol8_clone_1_snapshot1".to_string();
         snapshot_params.set_name(clone_1_snapshot1.clone());
         snapshot_params.set_snapshot_uuid(Uuid::new_v4().to_string());

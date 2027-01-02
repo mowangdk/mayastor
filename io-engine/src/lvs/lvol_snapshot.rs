@@ -13,8 +13,8 @@ use strum::{EnumCount, IntoEnumIterator};
 use events_api::event::EventAction;
 
 use spdk_rs::libspdk::{
-    spdk_blob, spdk_lvol, spdk_xattr_descriptor, vbdev_lvol_create_clone_ext,
-    vbdev_lvol_create_snapshot_ext,
+    spdk_blob, spdk_blob_get_num_allocated_clusters, spdk_lvol, spdk_xattr_descriptor,
+    vbdev_lvol_create_clone_ext, vbdev_lvol_create_snapshot_ext,
 };
 
 use crate::{
@@ -780,13 +780,23 @@ impl LvolSnapshotOps for Lvol {
             let usage = total_ancestor_snap_size
                 - (usage.allocated_bytes_snapshots + usage.allocated_bytes);
             Some(usage)
-        // if self is clone.
         } else if self.is_clone() {
-            let sum = Lvol::list_all_lvol_snapshots(Some(self))
-                .iter()
-                .map(|v| v.snapshot_lvol().allocated())
-                .sum();
-            Some(sum)
+            // The clone's own snapshots form a chain ending at the source snapshot.
+            // Walk just that chain without building descriptors or counting clones.
+            let uuid = self.uuid();
+            let mut blob = self.blob_checked();
+            let mut clusters = 0;
+            // SAFETY: the open lvol keeps its backing blobs alive during this
+            // synchronous walk on the reactor.
+            while let Some(mut parent) = unsafe { self.bs_iter_parent(blob) } {
+                let owner = Lvol::get_blob_xattr(&mut parent, SnapshotXattrs::ParentId);
+                if owner != Some(uuid.as_str()) {
+                    break;
+                }
+                clusters += unsafe { spdk_blob_get_num_allocated_clusters(parent) };
+                blob = parent;
+            }
+            Some(clusters * self.lvs().blob_cluster_size())
         } else {
             None
         }

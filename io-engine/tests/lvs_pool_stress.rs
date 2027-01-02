@@ -207,6 +207,20 @@ async fn lvol_snap_list() {
     println!("Snapshot List: {elapsed:?}");
     assert!(elapsed <= max_dur, "Listing snapshots took too long");
 
+    // Each clone inherits a snapshot but has no snapshots of its own.
+    let list_tm = std::time::Instant::now();
+    ms.spawn(async move {
+        let clones = io_engine::lvs::Lvol::list_all_clones();
+        assert_eq!(clones.len(), 10 * 256);
+        for clone in clones {
+            assert_eq!(clone.usage().allocated_bytes_snapshot_from_clone, Some(0));
+        }
+    })
+    .await;
+    let elapsed = list_tm.elapsed();
+    println!("Clone usage: {elapsed:?}");
+    assert!(elapsed <= max_dur, "Collecting clone usage took too long");
+
     ms.spawn(async move {
         for lvs_pool in Lvs::iter() {
             lvs_pool.destroy().await.unwrap();
